@@ -1,0 +1,43 @@
+{
+ "add_total_row": 0,
+ "add_translate_data": 0,
+ "columns": [],
+ "creation": "2025-12-16 12:19:15.930157",
+ "disabled": 0,
+ "docstatus": 0,
+ "doctype": "Report",
+ "filters": [],
+ "idx": 0,
+ "is_standard": "Yes",
+ "javascript": "frappe.query_reports[\"Delivered Items without Invoice\"] = {\n    filters: [\n        {\n            fieldname: \"company\",\n            label: __(\"Company\"),\n            fieldtype: \"Link\",\n            options: \"Company\",\n            default: frappe.defaults.get_user_default(\"Company\"),\n            reqd: 1\n        },\n        {\n            fieldname: \"customer\",\n            label: __(\"Customer\"),\n            fieldtype: \"Link\",\n            options: \"Customer\"\n        },\n        {\n            fieldname: \"from_date\",\n            label: __(\"From Date\"),\n            fieldtype: \"Date\"\n        },\n        {\n            fieldname: \"to_date\",\n            label: __(\"To Date\"),\n            fieldtype: \"Date\"\n        },\n        {\n            fieldname: \"project\",\n            label: __(\"Project\"),\n            fieldtype: \"Link\",\n            options: \"Project\"\n        }\n    ]\n};\n",
+ "letter_head": "kpt",
+ "letterhead": null,
+ "modified": "2025-12-17 18:33:54.912042",
+ "modified_by": "Administrator",
+ "module": "kayes report",
+ "name": "Delivered Items without Invoice",
+ "owner": "Administrator",
+ "prepared_report": 0,
+ "ref_doctype": "Sales Order",
+ "report_name": "Delivered Items without Invoice",
+ "report_script": "\ndef execute(filters=None):\n    filters = filters or {}\n    columns = get_columns()\n    data = get_data(filters)\n    return columns, data\n\n\ndef get_columns():\n    return [\n        {\"fieldname\": \"name\", \"label\": _(\"Sales Order / Item\"), \"fieldtype\": \"Data\", \"width\": 360},\n\n        {\"fieldname\": \"so\", \"label\": _(\"SO Number\"), \"fieldtype\": \"Link\", \"options\": \"Sales Order\", \"width\": 180},\n        {\"fieldname\": \"transaction_date\", \"label\": _(\"Date\"), \"fieldtype\": \"Date\", \"width\": 110},\n        {\"fieldname\": \"customer_name\", \"label\": _(\"Customer\"), \"fieldtype\": \"Data\", \"width\": 220},\n        {\"fieldname\": \"grand_total\", \"label\": _(\"Total\"), \"fieldtype\": \"Currency\", \"width\": 120},\n        {\"fieldname\": \"project\", \"label\": _(\"Project\"), \"fieldtype\": \"Link\", \"options\": \"Project\", \"width\": 160},\n\n        {\"fieldname\": \"ordered_qty\", \"label\": _(\"Ordered Qty\"), \"fieldtype\": \"Float\", \"width\": 110},\n        {\"fieldname\": \"delivered_qty\", \"label\": _(\"Delivered Qty\"), \"fieldtype\": \"Float\", \"width\": 110},\n        {\"fieldname\": \"pending_delivery_qty\", \"label\": _(\"Pending Qty\"), \"fieldtype\": \"Float\", \"width\": 110},\n    ]\n\n\ndef get_data(filters):\n    dt_from = filters.get(\"dt_from\")\n    dt_to = filters.get(\"dt_to\")\n    company = filters.get(\"company\")\n    customer = filters.get(\"customer\")\n    project = filters.get(\"project\")\n\n    conditions = [\"so.docstatus = 1\", \"IFNULL(so.per_billed, 0) = 0\"]\n    values = {}\n\n    if company:\n        conditions.append(\"so.company = %(company)s\")\n        values[\"company\"] = company\n\n    if customer:\n        conditions.append(\"so.customer = %(customer)s\")\n        values[\"customer\"] = customer\n\n    if project:\n        conditions.append(\"so.project = %(project)s\")\n        values[\"project\"] = project\n\n    if dt_from and dt_to:\n        conditions.append(\"so.transaction_date BETWEEN %(dt_from)s AND %(dt_to)s\")\n        values[\"dt_from\"] = dt_from\n        values[\"dt_to\"] = dt_to\n    elif dt_from:\n        conditions.append(\"so.transaction_date >= %(dt_from)s\")\n        values[\"dt_from\"] = dt_from\n    elif dt_to:\n        conditions.append(\"so.transaction_date <= %(dt_to)s\")\n        values[\"dt_to\"] = dt_to\n\n    where_clause = \" AND \".join(conditions)\n\n    # \u2705 \u0646\u062c\u064a\u0628 Rows Item-wise \u062b\u0645 \u0646\u062c\u0645\u0639 \u0641\u064a Python (\u0639\u0634\u0627\u0646 \u0627\u0644\u0634\u062c\u0631\u0629)\n    rows = frappe.db.sql(f\"\"\"\n        SELECT\n            so.name AS so_name,\n            so.customer_name,\n            so.transaction_date,\n            so.grand_total,\n            so.project,\n\n            soi.idx,\n            soi.item_code,\n            soi.item_name,\n            soi.qty AS ordered_qty,\n            IFNULL(soi.delivered_qty, 0) AS delivered_qty\n        FROM `tabSales Order` so\n        INNER JOIN `tabSales Order Item` soi ON soi.parent = so.name\n        INNER JOIN `tabItem` it ON it.name = soi.item_code\n        WHERE\n            {where_clause}\n            AND IFNULL(it.is_stock_item, 0) = 1\n        ORDER BY so.name, soi.idx\n    \"\"\", values, as_dict=True)\n\n    grouped = {}\n    for r in rows:\n        grouped.setdefault(r[\"so_name\"], []).append(r)\n\n    data = []\n\n    for so, items in grouped.items():\n        ordered_total = sum((i[\"ordered_qty\"] or 0) for i in items)\n        delivered_total = sum((i[\"delivered_qty\"] or 0) for i in items)\n        pending_total = ordered_total - delivered_total\n\n        # \u2705 \u0634\u0631\u0637\u0643:\n        # 1) \u0644\u0627\u0632\u0645 \u064a\u0643\u0648\u0646 \u0641\u064a\u0647 \u062a\u0633\u0644\u064a\u0645 \u0641\u0639\u0644\u064a\n        # 2) \u0644\u0648 \u0627\u062a\u0633\u0644\u0645 \u0643\u0644\u0647 (Delivered = Ordered) \u0645\u0627 \u064a\u0638\u0647\u0631\u0634\n        if delivered_total <= 0:\n            continue\n        if delivered_total >= ordered_total:\n            continue\n\n        first = items[0]\n\n        # Parent row (SO)\n        data.append({\n            \"name\": so,\n            \"so\": so,\n            \"customer_name\": first[\"customer_name\"],\n            \"transaction_date\": first[\"transaction_date\"],\n            \"grand_total\": first[\"grand_total\"],\n            \"project\": first[\"project\"],\n\n            \"ordered_qty\": ordered_total,\n            \"delivered_qty\": delivered_total,\n            \"pending_delivery_qty\": pending_total,\n\n            # \u2705 Tree \u0627\u0644\u0642\u062f\u064a\u0645\n            \"indent\": 0,\n            \"is_group\": 1,\n        })\n\n        # Child rows (Items) \u2014 \u062a\u0638\u0647\u0631 \u0641\u0642\u0637 \u0639\u0646\u062f \u0641\u062a\u062d \u0627\u0644\u0633\u0647\u0645\n        for i in items:\n            # \u0644\u0648 \u062a\u062d\u0628 \u062a\u062e\u0641\u064a \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u0644\u064a \u0627\u062a\u0633\u0644\u0645\u062a \u0628\u0627\u0644\u0643\u0627\u0645\u0644:\n            # if (i[\"delivered_qty\"] or 0) >= (i[\"ordered_qty\"] or 0): continue\n\n            data.append({\n                \"name\": f\"{i['item_code']}: {i['item_name']}\",\n\n                # \u0645\u0646\u0639 undefined\n                \"so\": \"\",\n                \"customer_name\": \"\",\n                \"transaction_date\": \"\",\n                \"grand_total\": \"\",\n                \"project\": \"\",\n\n                \"ordered_qty\": i[\"ordered_qty\"],\n                \"delivered_qty\": i[\"delivered_qty\"],\n                \"pending_delivery_qty\": (i[\"ordered_qty\"] or 0) - (i[\"delivered_qty\"] or 0),\n\n                \"indent\": 1,\n                \"is_group\": 0,\n            })\n\n    return data\n",
+ "report_type": "Script Report",
+ "roles": [
+  {
+   "role": "Sales Manager"
+  },
+  {
+   "role": "Sales User"
+  },
+  {
+   "role": "Maintenance User"
+  },
+  {
+   "role": "Stock User"
+  },
+  {
+   "role": "Accounts User"
+  }
+ ],
+ "timeout": 0
+}

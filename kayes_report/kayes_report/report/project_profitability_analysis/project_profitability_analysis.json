@@ -1,0 +1,63 @@
+{
+ "add_total_row": 0,
+ "add_translate_data": 0,
+ "columns": [],
+ "creation": "2026-02-25 22:47:10.863771",
+ "disabled": 0,
+ "docstatus": 0,
+ "doctype": "Report",
+ "filters": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "mandatory": 0,
+   "options": "Company",
+   "wildcard_filter": 0
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From Date",
+   "mandatory": 0,
+   "wildcard_filter": 0
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To Date",
+   "mandatory": 0,
+   "wildcard_filter": 0
+  }
+ ],
+ "idx": 0,
+ "is_standard": "Yes",
+ "letter_head": "kpt",
+ "letterhead": null,
+ "modified": "2026-02-25 22:56:22.208626",
+ "modified_by": "Administrator",
+ "module": "kayes report",
+ "name": "Project Profitability Analysis",
+ "owner": "Administrator",
+ "prepared_report": 0,
+ "ref_doctype": "GL Entry",
+ "reference_report": "GL Entry",
+ "report_name": "Project Profitability Analysis",
+ "report_script": "def execute(filters=None):\n    filters = filters or {}\n\n    columns = [\n        {\"label\": \"Project ID\", \"fieldname\": \"project\", \"fieldtype\": \"Link\", \"options\": \"Project\", \"width\": 160},\n        {\"label\": \"Project Name\", \"fieldname\": \"project_name\", \"fieldtype\": \"Data\", \"width\": 180},\n        {\"label\": \"Project Type\", \"fieldname\": \"project_type\", \"fieldtype\": \"Data\", \"width\": 140},\n        {\"label\": \"Customer\", \"fieldname\": \"customer\", \"fieldtype\": \"Link\", \"options\": \"Customer\", \"width\": 180},\n        {\"label\": \"Income\", \"fieldname\": \"income\", \"fieldtype\": \"Currency\", \"width\": 140},\n        {\"label\": \"COGS\", \"fieldname\": \"cogs\", \"fieldtype\": \"Currency\", \"width\": 140},\n        {\"label\": \"Gross Profit\", \"fieldname\": \"gross_profit\", \"fieldtype\": \"Currency\", \"width\": 140},\n        {\"label\": \"Indirect Expenses\", \"fieldname\": \"indirect_expenses\", \"fieldtype\": \"Currency\", \"width\": 160},\n        {\"label\": \"Total Expenses\", \"fieldname\": \"total_expenses\", \"fieldtype\": \"Currency\", \"width\": 140},\n        {\"label\": \"Net Profit\", \"fieldname\": \"net_profit\", \"fieldtype\": \"Currency\", \"width\": 140},\n        {\"label\": \"Profit %\", \"fieldname\": \"profit_percent\", \"fieldtype\": \"Percent\", \"width\": 120},\n    ]\n\n    conditions = [\"gle.project is not null\", \"gle.project != ''\"]\n    values = {}\n\n    if filters.get(\"company\"):\n        conditions.append(\"gle.company = %(company)s\")\n        values[\"company\"] = filters.get(\"company\")\n\n    if filters.get(\"from_date\"):\n        conditions.append(\"gle.posting_date >= %(from_date)s\")\n        values[\"from_date\"] = filters.get(\"from_date\")\n\n    if filters.get(\"to_date\"):\n        conditions.append(\"gle.posting_date <= %(to_date)s\")\n        values[\"to_date\"] = filters.get(\"to_date\")\n\n    where_clause = \" AND \".join(conditions)\n\n    # Parent COGS\n    cogs_parent = frappe.db.get_value(\n        \"Account\",\n        {\"root_type\": \"Expense\", \"account_name\": \"Cost of Goods Sold\"},\n        [\"lft\", \"rgt\"],\n        as_dict=True,\n    )\n\n    rows = frappe.db.sql(\n        f\"\"\"\n        SELECT\n            gle.project,\n            p.project_name,\n            p.project_type,\n            p.customer,\n            acc.root_type,\n            acc.lft,\n            acc.rgt,\n            SUM(gle.credit - gle.debit) AS amount\n        FROM `tabGL Entry` gle\n        INNER JOIN `tabAccount` acc ON acc.name = gle.account\n        LEFT JOIN `tabProject` p ON p.name = gle.project\n        WHERE {where_clause}\n        GROUP BY gle.project, acc.name\n        \"\"\",\n        values,\n        as_dict=True,\n    )\n\n    project_map = {}\n\n    for r in rows:\n        project = r.project\n\n        if project not in project_map:\n            project_map[project] = {\n                \"project\": project,\n                \"project_name\": r.project_name,\n                \"project_type\": r.project_type,\n                \"customer\": r.customer,\n                \"income\": 0,\n                \"cogs\": 0,\n                \"indirect_expenses\": 0,\n            }\n\n        amount = float(r.amount or 0)\n\n        if r.root_type == \"Income\":\n            current = float(project_map[project].get(\"income\") or 0)\n            project_map[project][\"income\"] = current + amount\n\n        elif r.root_type == \"Expense\":\n            expense_value = abs(amount)\n\n            is_cogs = False\n            if cogs_parent and r.lft and r.rgt:\n                if r.lft >= cogs_parent.lft and r.rgt <= cogs_parent.rgt:\n                    is_cogs = True\n\n            if is_cogs:\n                current = float(project_map[project].get(\"cogs\") or 0)\n                project_map[project][\"cogs\"] = current + expense_value\n            else:\n                current = float(project_map[project].get(\"indirect_expenses\") or 0)\n                project_map[project][\"indirect_expenses\"] = current + expense_value\n\n    data = []\n\n    for project, v in project_map.items():\n        income = float(v.get(\"income\") or 0)\n        cogs = float(v.get(\"cogs\") or 0)\n        indirect = float(v.get(\"indirect_expenses\") or 0)\n\n        gross_profit = income - cogs\n        total_expenses = cogs + indirect\n        net_profit = income - total_expenses\n\n        profit_percent = 0\n        if income:\n            profit_percent = (net_profit / income) * 100\n\n        data.append({\n            \"project\": project,\n            \"project_name\": v.get(\"project_name\"),\n            \"project_type\": v.get(\"project_type\"),\n            \"customer\": v.get(\"customer\"),\n            \"income\": income,\n            \"cogs\": cogs,\n            \"gross_profit\": gross_profit,\n            \"indirect_expenses\": indirect,\n            \"total_expenses\": total_expenses,\n            \"net_profit\": net_profit,\n            \"profit_percent\": profit_percent,\n        })\n\n    return columns, data",
+ "report_type": "Script Report",
+ "roles": [
+  {
+   "role": "Auditor"
+  },
+  {
+   "role": "Accounts User"
+  },
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Profit loss"
+  }
+ ],
+ "timeout": 0
+}
